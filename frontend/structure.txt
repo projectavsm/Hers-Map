@@ -1,0 +1,30 @@
+Folder PATH listing for volume Windows
+Volume serial number is 0AC5-C7A8
+C:.
+�   .env
+�   package.json
+�   postcss.config.js
+�   README.md
+�   structure.txt
+�   tailwind.config.js
+�   
++---public
+�       index.html
+�       
++---src
+    �   App.jsx
+    �   main.jsx
+    �   routes.jsx
+    �   
+    +---assets
+    �   +---fonts
+    �   +---images
+    �   �   +---icons
+    �   +---styles
+    +---components
+    +---context
+    +---layouts
+    +---pages
+    +---services
+    +---translations
+    +---utils
