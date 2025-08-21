@@ -1,82 +1,122 @@
-from flask import Flask, jsonify, request
-from flask_cors import CORS
-from flask_jwt_extended import JWTManager
-from flask_jwt_extended.exceptions import JWTExtendedException
-from config import Config
-from extensions import mysql  
-from routes import all_blueprints  # Each route file registered centrally
+# ===============================================
+# app.py – Main Application Entry Point
+# ===============================================
 
+from flask import Flask, jsonify
+from flask_cors import CORS
+from flask import request
+from flask_jwt_extended import JWTManager, jwt_required, get_jwt_identity
+from flask_jwt_extended.exceptions import JWTExtendedException
+from extensions import mysql
+
+from config import Config
+from extensions import mysql  # your MySQL wrapper/init
+
+# Import Blueprints
+from routes.location_routes import location_bp  # Location routes
+from routes.auth_routes import auth_bp          # Authentication routes
+from routes.admin_routes import admin_bp        # Admin routes
+from routes.product_routes import product_bp    # Product routes
+# ===============================================
+# Application Factory
+# ===============================================
 def create_app():
     """
-    Application factory function: initializes app with config, extensions, and routes.
+    Initialize and configure the Flask app, extensions, CORS, JWT, and blueprints.
     """
     app = Flask(__name__)
-    
-    # Load configuration from config.py (includes DB + JWT settings)
+
+    # ------------------------
+    # Load Config
+    # ------------------------
     app.config.from_object(Config)
 
-    # JWT identity key configured as "sub" (matches your token payload)
+    # Explicitly set JWT identity claim
     app.config["JWT_IDENTITY_CLAIM"] = "sub"
 
-    # Log secret keys in debug mode (be careful in production)
+    # Debug info for development
     if app.debug:
         print("✅ SECRET_KEY:", app.config.get("SECRET_KEY"))
         print("🔐 JWT_SECRET_KEY:", app.config.get("JWT_SECRET_KEY"))
+    
+    @app.before_request
+    def log_request():
+        print(f"📨 {request.method} {request.url}")
+        if request.method == 'POST':
+            print(f"📋 Headers: {dict(request.headers)}")
+            if request.is_json:
+                print(f"📦 JSON data: {request.get_json()}")
+    # ------------------------
+    # CORS Setup
+    # ------------------------
+    # Allow your React frontend to make requests with JWT
+    CORS(
+        app,
+        resources={r"/*": {"origins": "http://localhost:5173"}},
+        supports_credentials=True,
+        allow_headers=["Content-Type", "Authorization"],
+        methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    )
 
-    # Enable CORS
-    CORS(app)
+    # ------------------------
+    # Initialize Extensions
+    # ------------------------
+    JWTManager(app)        # Enables JWT authentication
+    mysql.init_app(app)    # Initialize MySQL connection
 
-    # Initialize extensions
-    JWTManager(app)
-    mysql.init_app(app)
-
-    # Register blueprints with URL prefixes
-    for blueprint, prefix in all_blueprints:
-        app.register_blueprint(blueprint, url_prefix=prefix)
-
-    # Basic health check route
+    # ------------------------
+    # Register Blueprints
+    # ------------------------
+    app.register_blueprint(location_bp, url_prefix="/api/locations")
+    app.register_blueprint(auth_bp, url_prefix="/auth")
+    app.register_blueprint(admin_bp, url_prefix="/admin")
+    app.register_blueprint(product_bp, url_prefix="/products")
+    # ------------------------
+    # Health Check Route
+    # ------------------------
     @app.route("/")
     def home():
         return jsonify(message="Hers Map Backend is running ✅")
 
-    # DB connection test
+    # ------------------------
+    # Database Test Route
+    # ------------------------
     @app.route("/dbtest")
     def db_test():
         try:
             cur = mysql.connection.cursor()
             cur.execute("SELECT NOW()")
             server_time = cur.fetchone()
+            cur.close()
             return jsonify(message="MySQL connected ✅", server_time=str(server_time[0]))
         except Exception as e:
             return jsonify(error=str(e)), 500
 
-    # Your new mysql-test route
-    @app.route("/mysql-test")
-    def mysql_test():
-        try:
-            cur = mysql.connection.cursor()
-            cur.execute("SELECT id, name FROM locations LIMIT 1")
-            row = cur.fetchone()
-            print("✅ Row fetched:", row, " Type:", type(row))
-            return jsonify({"row": row}), 200
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
-            return jsonify({"error": str(e)}), 500
-
-    # JWT error handler - catch all JWT related exceptions and log them
+    # ------------------------
+    # Example protected route using JWT
+    # ------------------------
+    @app.route("/protected")
+    @jwt_required()
+    def protected():
+        current_user = get_jwt_identity()
+        return jsonify(msg=f"Hello {current_user.get('username', 'user')}"), 200
+    
+    # ------------------------
+    # JWT Error Handler
+    # ------------------------
     @app.errorhandler(JWTExtendedException)
     def handle_jwt_errors(e):
-        print(f"JWT Error: {str(e)}")  # Log to console
-        return jsonify({"msg": "JWT error: " + str(e)}), 422
-
-    
+        print(f"⚠️ JWT Error: {str(e)}")
+        return jsonify({"msg": "JWT error: " + str(e)}), 401
 
     return app
 
 
-# Create app instance
+# ===============================================
+# Create and Run App
+# ===============================================
 app = create_app()
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    # Use debug=True only in development
+    app.run(debug=True, host="0.0.0.0", port=5000)
