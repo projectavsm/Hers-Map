@@ -1,5 +1,6 @@
 // src/main.jsx
 import React from "react";
+import "./i18n"; // Import the i18n configuration
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { BrowserRouter } from "react-router-dom";

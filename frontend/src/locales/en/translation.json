@@ -1,0 +1,13 @@
+﻿{
+  "navbar": {
+    "home": "Home",
+    "map": "Map",
+    "login": "Login",
+    "signup": "Sign Up",
+    "logout": "Logout",
+    "admin": "Admin Dashboard"
+  },
+  "homepage": {
+    "title": "Find Menstrual Products Near You"
+  }
+}

@@ -1,5 +1,6 @@
 // src/components/Navbar.jsx
 import { Link, useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import logo from "../assets/images/logo.png";
 import React from "react";
 import { isAdmin } from "../utils/auth"; // ✅ checks role from decoded token

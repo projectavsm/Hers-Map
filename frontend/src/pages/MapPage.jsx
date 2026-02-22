@@ -1,25 +1,28 @@
 // src/pages/MapPage.jsx
-import React, { useEffect, useState, useMemo, useRef } from "react";
+
+import React, { useEffect, useState, useMemo, useRef, Suspense, lazy } from "react";
 import { useNavigate } from "react-router-dom";
-import {
-  MapContainer,
-  TileLayer,
-  Marker,
-  Popup,
-} from "react-leaflet";
-import MarkerClusterGroup from "react-leaflet-cluster";
+
+// 🌍 Import i18n hook (GLOBAL language state)
+import { useTranslation } from "react-i18next";
+
+// 🎭 Lazy load MapSection for code-splitting
+const MapSection = lazy(() => import("../components/MapSection"));
+
+import Sidebar from "../components/Sidebar";
+
 import "leaflet/dist/leaflet.css";
 import "leaflet.markercluster/dist/MarkerCluster.css";
 import "leaflet.markercluster/dist/MarkerCluster.Default.css";
 
-// 🔧 Fix for marker icons
-import L from 'leaflet';
-import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
-import markerIcon from 'leaflet/dist/images/marker-icon.png';
-import markerShadow from 'leaflet/dist/images/marker-shadow.png';
+// 🔧 Fix for marker icons (Leaflet + Vite compatibility)
+import L from "leaflet";
+import markerIcon2x from "leaflet/dist/images/marker-icon-2x.png";
+import markerIcon from "leaflet/dist/images/marker-icon.png";
+import markerShadow from "leaflet/dist/images/marker-shadow.png";
 
 // Import API function
-import { getApprovedLocations } from '../services/locationApi';
+import { getApprovedLocations } from "../services/locationApi";
 
 // Fix for default markers
 delete L.Icon.Default.prototype._getIconUrl;
@@ -29,311 +32,338 @@ L.Icon.Default.mergeOptions({
   shadowUrl: markerShadow,
 });
 
-// 🌐 Language options and initial filter
-const LANGUAGES = {
-  en: { label: "EN 🇬🇧", key: "name" },
-  ne: { label: "NE 🇳🇵", key: "name_ne" },
-};
+// 🎨 Loading skeleton for MapSection
+function MapLoadingFallback() {
+  return (
+    <div className="flex-1 h-72 md:h-screen relative bg-gray-200 animate-pulse flex items-center justify-center">
+      <p className="text-gray-500">Initializing map...</p>
+    </div>
+  );
+}
 
 export default function MapPage() {
+
   const navigate = useNavigate();
   const mapRef = useRef();
 
-  // 🆕 NEW: State for both GeoJSON and API locations
-  const [geoData, setGeoData] = useState(null);
-  const [apiLocations, setApiLocations] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [fetchError, setFetchError] = useState(null);
+  // 🌍 Get global language from i18next
+  const { i18n } = useTranslation();
+  const currentLanguage = i18n.language;
 
-  // ✅ Filters
-  const [selectedLang, setSelectedLang] = useState("en");
+  // 🆕 State for data - separate loading states for each source
+  const [geoData, setGeoData] = useState(null);
+  const [geoDataLoading, setGeoDataLoading] = useState(true);
+  const [geoDataError, setGeoDataError] = useState(null);
+
+  const [apiLocations, setApiLocations] = useState([]);
+  const [apiLocationsLoading, setApiLocationsLoading] = useState(true);
+  const [apiLocationsError, setApiLocationsError] = useState(null);
+
+  // ✅ Category filter only
   const [selectedCategory, setSelectedCategory] = useState("All");
 
-  // 🔃 Fetch data on load
-  useEffect(() => {
-    const fetchAllData = async () => {
-      setLoading(true);
-      
-      try {
-        // Fetch both GeoJSON and API locations in parallel
-        const [geoJsonResponse, apiLocationsData] = await Promise.all([
-          fetch("/export.geojson").then(res => {
-            if (!res.ok) throw new Error("Failed to fetch GeoJSON");
-            return res.json();
-          }).catch(err => {
-            console.warn("GeoJSON not found, continuing without it:", err);
-            return null;
-          }),
-          getApprovedLocations().catch(err => {
-            console.warn("Could not fetch API locations:", err);
-            return [];
-          })
-        ]);
+  // 📱 Mobile bottom sheet state
+  const [isMobileSheetOpen, setIsMobileSheetOpen] = useState(false);
 
-        setGeoData(geoJsonResponse);
-        setApiLocations(apiLocationsData);
-        
+  // 📏 Detect mobile screen size (< 768px = Tailwind md breakpoint)
+  const [isMobileScreen, setIsMobileScreen] = useState(window.innerWidth < 768);
+
+  // 📍 Progressive rendering state: shows only initially loaded + progressively added markers
+  const [visibleLocations, setVisibleLocations] = useState([]);
+
+  // Normalize selected category for safe comparisons
+  const selectedCategoryNormalized = useMemo(
+    () => (selectedCategory || "").toLowerCase().trim(),
+    [selectedCategory]
+  );
+
+  // 🔃 Fetch GeoJSON independently (non-blocking)
+  useEffect(() => {
+    const fetchGeoData = async () => {
+      try {
+        const response = await fetch("/export.geojson");
+        if (!response.ok) throw new Error("Failed to fetch GeoJSON");
+        const data = await response.json();
+        setGeoData(data);
+        setGeoDataError(null);
       } catch (err) {
-        console.error("Error loading data:", err);
-        setFetchError("Could not load all map data. Some locations may be missing.");
+        console.error("Error loading GeoJSON:", err);
+        setGeoDataError("Could not load GeoJSON data.");
       } finally {
-        setLoading(false);
+        setGeoDataLoading(false);
       }
     };
 
-    fetchAllData();
+    fetchGeoData();
   }, []);
 
-  // ⚙️ Filter & prepare map markers
-  const featuresToShow = useMemo(() => {
-    const allFeatures = [];
+  // 📏 Listen for window resize to detect mobile screen size changes
+  useEffect(() => {
+    const handleResize = () => {
+      setIsMobileScreen(window.innerWidth < 768);
+    };
 
-    // Add GeoJSON features (existing static data)
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
+
+  // 🔃 Fetch API locations independently (non-blocking)
+  useEffect(() => {
+    const fetchApiData = async () => {
+      try {
+        const data = await getApprovedLocations();
+        setApiLocations(data || []);
+        setApiLocationsError(null);
+      } catch (err) {
+        console.error("Error loading API locations:", err);
+        setApiLocationsError("Could not load community locations.");
+      } finally {
+        setApiLocationsLoading(false);
+      }
+    };
+
+    fetchApiData();
+  }, []);
+
+  // Determine overall loading and error states
+  const loading = geoDataLoading || apiLocationsLoading;
+  const fetchError = geoDataError || apiLocationsError;
+
+  // ⚙️ Prepare a single normalized dataset and filter once
+  const allLocations = useMemo(() => {
+    const list = [];
+
+    // Normalize GeoJSON features into common shape
     if (geoData?.features) {
-      const geoFeatures = geoData.features.filter(
-        (f) =>
-          f.geometry.type === "Point" &&
-          (selectedCategory === "All" ||
-            f.properties?.type?.toLowerCase() === selectedCategory.toLowerCase())
-      );
-      allFeatures.push(...geoFeatures);
+      for (const f of geoData.features) {
+        if (f.geometry?.type !== "Point") continue;
+        const props = f.properties || {};
+        list.push({
+          id: f.id || `geo-${Math.random().toString(36).slice(2, 9)}`,
+          source: "geojson",
+          latitude: f.geometry.coordinates[1],
+          longitude: f.geometry.coordinates[0],
+          name: props.name,
+          name_ne: props.name_ne,
+          type: props.type,
+          typeNormalized: (props.type || "").toLowerCase().trim(),
+          description: props.description,
+          address: props.address,
+          raw: f,
+        });
+      }
     }
 
-    // 🆕 NEW: Add API locations (user-submitted approved locations)
-    const apiFeatures = apiLocations
-      .filter(location => 
-        selectedCategory === "All" || 
-        location.resource_type?.toLowerCase() === selectedCategory.toLowerCase()
-      )
-      .map(location => ({
-        id: `api-${location.id}`,
-        geometry: {
-          type: "Point",
-          coordinates: [location.longitude, location.latitude]
-        },
-        properties: {
-          name: location.name,
-          name_ne: location.name_ne,
-          type: location.resource_type,
-          description: location.description,
-          address: location.address,
-          source: 'user-submitted'
-        }
-      }));
+    // Normalize API locations into the same shape
+    for (const loc of apiLocations || []) {
+      list.push({
+        id: `api-${loc.id}`,
+        source: "api",
+        latitude: Number(loc.latitude),
+        longitude: Number(loc.longitude),
+        name: loc.name,
+        name_ne: loc.name_ne,
+        type: loc.resource_type,
+        typeNormalized: (loc.resource_type || "").toLowerCase().trim(),
+        description: loc.description,
+        address: loc.address,
+        raw: loc,
+      });
+    }
 
-    allFeatures.push(...apiFeatures);
+    return list;
+  }, [geoData, apiLocations]);
 
-    return allFeatures.slice(0, 500); // Cap for performance
-  }, [geoData, apiLocations, selectedCategory]);
+  // Single source of truth: apply category filtering exactly once
+  const filteredLocations = useMemo(() => {
+    if (!allLocations) return [];
+    if (selectedCategoryNormalized === "all" || selectedCategoryNormalized === "") return allLocations;
+    return allLocations.filter((loc) => loc.typeNormalized === selectedCategoryNormalized);
+  }, [allLocations, selectedCategoryNormalized]);
 
-  // 🔁 Navigate to appropriate page
+  // 📈 Progressive rendering: Load first batch immediately, append additional batches via setTimeout
+  // Batch size: 250 items on mobile, 500 items on desktop
+  useEffect(() => {
+    const timers = [];
+    const batchSize = isMobileScreen ? 250 : 500;
+
+    // Load first batch immediately
+    const initialBatch = filteredLocations.slice(0, batchSize);
+    setVisibleLocations(initialBatch);
+
+    // Schedule additional batches with staggered delays
+    let batchIndex = 1;
+    for (let offset = batchSize; offset < filteredLocations.length; offset += batchSize) {
+      const batchStart = offset;
+      const batchEnd = Math.min(offset + batchSize, filteredLocations.length);
+      const batch = filteredLocations.slice(batchStart, batchEnd);
+      const delay = batchIndex * 100; // Stagger batches by 100ms
+
+      const timer = setTimeout(() => {
+        setVisibleLocations(prev => [...prev, ...batch]);
+      }, delay);
+
+      timers.push(timer);
+      batchIndex++;
+    }
+
+    // Clean up timers on effect re-run or unmount
+    return () => {
+      timers.forEach(timer => clearTimeout(timer));
+    };
+  }, [filteredLocations, isMobileScreen]);
+
+  // 📐 Invalidate map size when mobile sheet open/close state changes
+  useEffect(() => {
+    if (mapRef.current) {
+      // Use requestAnimationFrame to ensure DOM has updated
+      requestAnimationFrame(() => {
+        mapRef.current?.invalidateSize();
+      });
+    }
+  }, [isMobileSheetOpen]);
+
+  // Build features expected by MapSection from visibleLocations (progressive rendering)
+  const featuresToShow = useMemo(() => {
+    return visibleLocations.map((loc) => ({
+      id: loc.id,
+      geometry: { type: "Point", coordinates: [loc.longitude, loc.latitude] },
+      properties: {
+        name: loc.name,
+        name_ne: loc.name_ne,
+        type: loc.type,
+        description: loc.description,
+        address: loc.address,
+        source: loc.source === "api" ? "user-submitted" : "geojson",
+      },
+    }));
+  }, [visibleLocations]);
+
+  // Sidebar should only derive user-submitted items from the single filteredLocations list
+  const userLocations = useMemo(() => filteredLocations.filter((l) => l.source === "api"), [filteredLocations]);
+
+  // 🔁 Navigate depending on login state
   const handleContactClick = () => {
     if (localStorage.getItem("token")) navigate("/add-location");
     else navigate("/signup");
   };
 
-  // 📍 Handle location click from sidebar
+  // 📍 Focus map on selected sidebar location
   const handleLocationClick = (location) => {
     if (mapRef.current) {
-      const map = mapRef.current;
-      map.setView([location.latitude, location.longitude], 16);
+      mapRef.current.setView([location.latitude, location.longitude], 16);
     }
   };
 
   return (
-    <div className="min-h-screen flex flex-col md:flex-row bg-gray-100">
+    <>
+      {/* Desktop Layout: Side-by-side (Map + Sidebar) */}
+      <div className="hidden md:flex min-h-screen bg-gray-100">
+        <Suspense fallback={<MapLoadingFallback />}>
+          <MapSection
+            featuresToShow={featuresToShow}
+            loading={loading}
+            fetchError={fetchError}
+            mapRef={mapRef}
+            currentLanguage={currentLanguage}
+          />
+        </Suspense>
 
-      {/* 🗺️ Map Viewer */}
-      <div className="flex-1 h-72 md:h-screen relative">
-        {/* Loading */}
-        {loading && (
-          <div className="absolute inset-0 flex items-center justify-center bg-white z-10">
-            <p className="text-gray-600 text-sm">Loading map data...</p>
-          </div>
-        )}
-
-        {/* Error */}
-        {fetchError && (
-          <div className="absolute top-4 left-4 right-4 bg-yellow-100 border border-yellow-400 text-yellow-700 px-4 py-2 rounded z-10">
-            <p className="text-sm">{fetchError}</p>
-          </div>
-        )}
-
-        {/* Leaflet Map with Clustering */}
-        {!loading && (
-          <MapContainer
-            ref={mapRef}
-            center={[27.7, 85.32]}
-            zoom={13}
-            minZoom={12}
-            maxZoom={18}
-            style={{ height: "100%", width: "100%" }}
-          >
-            <TileLayer
-              attribution="&copy; OpenStreetMap contributors"
-              url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-            />
-
-            <MarkerClusterGroup chunkedLoading showCoverageOnHover={false}>
-              {featuresToShow.map((feature, idx) => {
-                const nepaliName = feature.properties?.name_ne || feature.properties?.["name:ne"];
-                const englishName = feature.properties?.name;
-                const category = feature.properties?.type;
-                const description = feature.properties?.description;
-                const address = feature.properties?.address;
-                const isUserSubmitted = feature.properties?.source === 'user-submitted';
-                
-                const displayName =
-                  feature.properties?.[LANGUAGES[selectedLang].key] ||
-                  (selectedLang === "ne" ? nepaliName : englishName) ||
-                  englishName ||
-                  nepaliName ||
-                  "Unnamed location";
-
-                return (
-                  <Marker
-                    key={feature.id || idx}
-                    position={[
-                      feature.geometry.coordinates[1],
-                      feature.geometry.coordinates[0],
-                    ]}
-                  >
-                    <Popup>
-                      <div className="min-w-[200px]">
-                        <b className={isUserSubmitted ? "text-pink-600" : ""}>{displayName}</b>
-                        {isUserSubmitted && (
-                          <div className="text-xs text-pink-500 font-medium">📍 Community Added</div>
-                        )}
-                        
-                        {/* Optional: secondary label */}
-                        {englishName &&
-                          nepaliName &&
-                          selectedLang === "ne" &&
-                          nepaliName !== englishName && (
-                            <div className="text-xs text-gray-500">
-                              {englishName}
-                            </div>
-                          )}
-                        
-                        {category && (
-                          <div className="text-xs text-gray-600 font-medium">
-                            🏷️ {category}
-                          </div>
-                        )}
-                        
-                        {address && (
-                          <div className="text-xs text-gray-500">
-                            📍 {address}
-                          </div>
-                        )}
-                        
-                        {description && (
-                          <div className="text-xs text-gray-700 mt-1 italic">
-                            {description}
-                          </div>
-                        )}
-                      </div>
-                    </Popup>
-                  </Marker>
-                );
-              })}
-            </MarkerClusterGroup>
-          </MapContainer>
-        )}
+        <Sidebar
+          userLocations={userLocations}
+          featuresCount={featuresToShow.length}
+          selectedCategory={selectedCategory}
+          setSelectedCategory={setSelectedCategory}
+          handleLocationClick={handleLocationClick}
+          currentLanguage={currentLanguage}
+          handleContactClick={handleContactClick}
+        />
       </div>
 
-      {/* 📋 Sidebar */}
-      <aside className="w-full md:w-1/3 bg-white shadow-xl z-20 p-5 overflow-auto">
-        {/* Language & Category Selector */}
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-4">
-          {/* 🌐 Language Toggle */}
-          <div className="flex gap-2">
-            {Object.keys(LANGUAGES).map((lang) => (
-              <button
-                key={lang}
-                className={`px-3 py-1 rounded border text-sm ${
-                  selectedLang === lang
-                    ? "bg-pink-500 text-white"
-                    : "border-pink-300 text-pink-600"
-                }`}
-                onClick={() => setSelectedLang(lang)}
-              >
-                {LANGUAGES[lang].label}
-              </button>
-            ))}
-          </div>
-
-          {/* 🔍 Resource Type Filter */}
-          <select
-            value={selectedCategory}
-            onChange={(e) => setSelectedCategory(e.target.value)}
-            className="border border-pink-300 rounded px-3 py-1 text-sm"
-          >
-            <option value="All">Show All</option>
-            <option value="Pads">Pads</option>
-            <option value="Sanitary Kits">Sanitary Kits</option>
-            <option value="Pads/Tampons">Pads/Tampons</option>
-            <option value="Restrooms">Restrooms</option>
-            <option value="Emergency Supplies">Emergency Supplies</option>
-          </select>
+      {/* Mobile Layout: Fullscreen map + bottom sheet overlay */}
+      <div className="md:hidden relative w-full h-screen bg-gray-100">
+        {/* Fullscreen Map */}
+        <div className="absolute inset-0 z-0">
+          <Suspense fallback={<MapLoadingFallback />}>
+            <MapSection
+              featuresToShow={featuresToShow}
+              loading={loading}
+              fetchError={fetchError}
+              mapRef={mapRef}
+              currentLanguage={currentLanguage}
+            />
+          </Suspense>
         </div>
 
-        {/* Status Info */}
-        <div className="mb-4 p-3 bg-pink-50 rounded-lg">
-          <div className="text-sm text-gray-600">
-            Showing {featuresToShow.length} locations
+        {/* Floating Toggle Bottom Sheet Button */}
+        <button
+          onClick={() => setIsMobileSheetOpen(!isMobileSheetOpen)}
+          className="absolute bottom-32 right-4 z-30 bg-pink-600 hover:bg-pink-700 text-white rounded-full p-3 shadow-lg transition"
+          aria-label="Toggle sidebar"
+        >
+          <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+          </svg>
+        </button>
+
+        {/* Floating Add Location Button */}
+        <button
+          onClick={handleContactClick}
+          className="absolute bottom-4 right-4 z-30 bg-green-600 hover:bg-green-700 text-white rounded-full p-3 shadow-lg transition"
+          aria-label="Add location"
+        >
+          <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+          </svg>
+        </button>
+
+        {/* Mobile Bottom Sheet Overlay */}
+        {isMobileSheetOpen && (
+          <div
+            className="absolute inset-0 z-20 bg-black bg-opacity-30"
+            onClick={() => setIsMobileSheetOpen(false)}
+          />
+        )}
+
+        {/* Mobile Bottom Sheet */}
+        <div
+          className={`absolute left-0 right-0 z-40 bg-white rounded-t-2xl shadow-2xl transition-all duration-300 ${
+            isMobileSheetOpen ? "bottom-0 h-[60vh]" : "bottom-0 h-20"
+          }`}
+        >
+          {/* Sheet Handle/Header */}
+          <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 cursor-pointer" onClick={() => setIsMobileSheetOpen(!isMobileSheetOpen)}>
+            <div className="flex-1 flex justify-center">
+              <div className="w-12 h-1 bg-gray-300 rounded-full" />
+            </div>
           </div>
-          {apiLocations.length > 0 && (
-            <div className="text-xs text-pink-600">
-              📍 {apiLocations.length} community-added locations
+
+          {/* Sheet Content - Scrollable */}
+          {isMobileSheetOpen && (
+            <div className="overflow-y-auto h-[calc(60vh-56px)] px-4 py-4">
+              <Sidebar
+                userLocations={userLocations}
+                featuresCount={featuresToShow.length}
+                selectedCategory={selectedCategory}
+                setSelectedCategory={setSelectedCategory}
+                handleLocationClick={(location) => {
+                  handleLocationClick(location);
+                  setIsMobileSheetOpen(false);
+                }}
+                currentLanguage={currentLanguage}
+                handleContactClick={handleContactClick}
+              />
+            </div>
+          )}
+
+          {/* Closed Sheet Label */}
+          {!isMobileSheetOpen && (
+            <div className="px-4 py-2 text-center text-sm text-gray-600 font-medium">
+              {featuresToShow.length} {featuresToShow.length === 1 ? "location" : "locations"} • Tap to expand
             </div>
           )}
         </div>
-
-        {/* List of approved locations */}
-        <h3 className="text-lg font-semibold mb-4 text-pink-600">
-          Community Resources
-        </h3>
-        {apiLocations.length > 0 ? (
-          <ul className="space-y-4">
-            {apiLocations
-              .filter(location => 
-                selectedCategory === "All" || 
-                location.resource_type?.toLowerCase() === selectedCategory.toLowerCase()
-              )
-              .map((location) => (
-                <li
-                  key={location.id}
-                  className="border border-pink-100 p-3 rounded-lg bg-pink-50 hover:bg-pink-200 transition cursor-pointer"
-                  onClick={() => handleLocationClick(location)}
-                >
-                  <div className="font-medium text-pink-700">{location.name}</div>
-                  <div className="text-sm text-gray-600">{location.resource_type || 'General'}</div>
-                  <div className="text-xs text-gray-500">{location.address || 'Address not provided'}</div>
-                  {location.description && (
-                    <div className="text-xs italic text-gray-800 mt-1">{location.description}</div>
-                  )}
-                </li>
-              ))}
-          </ul>
-        ) : (
-          <div className="text-sm text-gray-500 italic p-4 border border-gray-200 rounded-lg">
-            No community resources available yet. Be the first to add one!
-          </div>
-        )}
-
-        {/* Contact us */}
-        <div className="mt-6 text-sm text-center text-gray-400">
-          Want to add or update a location?{" "}
-          <button
-            type="button"
-            className="text-pink-600 underline cursor-pointer bg-transparent border-none p-0"
-            onClick={handleContactClick}
-          >
-            Contact us!
-          </button>
-        </div>
-      </aside>
-    </div>
+      </div>
+    </>
   );
 }
