@@ -579,7 +579,7 @@ ORDER BY anonymous_comment_count DESC;
 */
 
 -- =============================================================================
--- SAMPLE TEST DATA (OPTIONAL - REMOVE IN PRODUCTION)
+-- SAMPLE TEST DATA 
 -- =============================================================================
 
 /*
