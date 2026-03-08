@@ -78,7 +78,11 @@ export default function MapPage() {
   );
 
   // 🔃 Fetch GeoJSON independently (non-blocking)
+  const geoFetchRef = useRef(false);
   useEffect(() => {
+    if (geoFetchRef.current) return;
+    geoFetchRef.current = true;
+
     const fetchGeoData = async () => {
       try {
         const response = await fetch("/export.geojson");
@@ -108,7 +112,11 @@ export default function MapPage() {
   }, []);
 
   // 🔃 Fetch API locations independently (non-blocking)
+  const apiFetchRef = useRef(false);
   useEffect(() => {
+    if (apiFetchRef.current) return;
+    apiFetchRef.current = true;
+
     const fetchApiData = async () => {
       try {
         const data = await getApprovedLocations();
@@ -229,6 +237,7 @@ export default function MapPage() {
       id: loc.id,
       geometry: { type: "Point", coordinates: [loc.longitude, loc.latitude] },
       properties: {
+        id: loc.source === "api" ? loc.raw?.id : null,
         name: loc.name,
         name_ne: loc.name_ne,
         type: loc.type,

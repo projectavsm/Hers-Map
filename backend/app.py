@@ -17,6 +17,8 @@ from routes.location_routes import location_bp  # Location routes
 from routes.auth_routes import auth_bp          # Authentication routes
 from routes.admin_routes import admin_bp        # Admin routes
 from routes.product_routes import product_bp    # Product routes
+from routes.review_routes import review_bp      # ✅ NEW: Review routes
+
 # ===============================================
 # Application Factory
 # ===============================================
@@ -46,10 +48,10 @@ def create_app():
             print(f"📋 Headers: {dict(request.headers)}")
             if request.is_json:
                 print(f"📦 JSON data: {request.get_json()}")
+
     # ------------------------
     # CORS Setup
     # ------------------------
-    # Allow your React frontend to make requests with JWT
     CORS(
         app,
         resources={r"/*": {"origins": "http://localhost:5173"}},
@@ -61,8 +63,8 @@ def create_app():
     # ------------------------
     # Initialize Extensions
     # ------------------------
-    JWTManager(app)        # Enables JWT authentication
-    mysql.init_app(app)    # Initialize MySQL connection
+    JWTManager(app)
+    mysql.init_app(app)
 
     # ------------------------
     # Register Blueprints
@@ -71,6 +73,14 @@ def create_app():
     app.register_blueprint(auth_bp, url_prefix="/auth")
     app.register_blueprint(admin_bp, url_prefix="/admin")
     app.register_blueprint(product_bp, url_prefix="/products")
+
+    # ✅ NEW: Register Review Blueprint
+    # This makes:
+    # /locations/<id>/reviews
+    # become:
+    # /api/locations/<id>/reviews
+    app.register_blueprint(review_bp, url_prefix="/api")
+
     # ------------------------
     # Health Check Route
     # ------------------------
@@ -118,5 +128,4 @@ def create_app():
 app = create_app()
 
 if __name__ == "__main__":
-    # Use debug=True only in development
     app.run(debug=True, host="0.0.0.0", port=5000)
